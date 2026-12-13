@@ -115,6 +115,11 @@ jobs:
             notes="PipeWire $VERSION AAC backport, compiled in CachyOS Docker for x86-64, v2, v3, v4 and Zen 4. Every build includes the AirPods Max 2 WirePlumber rule as a dependency."
           fi
           if ! gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            branch_tip=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)
+            if [[ $branch_tip != "$GITHUB_SHA" ]]; then
+              echo "::error::The branch advanced during the build. Run the workflow again to publish from its new tip."
+              exit 1
+            fi
             gh release create "$TAG" -R "$GITHUB_REPOSITORY" --draft \
               --target "$GITHUB_SHA" --title "PipeWire $VERSION for x86-64, v2, v3, v4 and Zen 4" --notes "$notes"
           fi
