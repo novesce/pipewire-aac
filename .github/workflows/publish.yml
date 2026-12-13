@@ -31,8 +31,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if [[ $GITHUB_EVENT_NAME == schedule ]] &&
-             gh release view --json assets --jq '.assets[].name' | grep -Fxq upstream.txt; then
+          if gh release view --json assets --jq '.assets[].name' 2>/dev/null | grep -Fxq upstream.txt; then
+            echo "The Arch package includes the AAC fix. The backport repository is retired."
             exit 0
           fi
           version=$(curl -fsS https://archlinux.org/packages/extra/x86_64/pipewire-audio/json/ |
@@ -82,6 +82,7 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: write
+      actions: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -121,3 +122,6 @@ jobs:
           gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber \
             *.pkg.tar.zst *.pkg.tar.zst.sig *.db *.db.sig *.files *.files.sig upstream.txt*
           gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --draft=false --latest
+          if [[ -f upstream.txt ]]; then
+            gh workflow disable publish.yml -R "$GITHUB_REPOSITORY"
+          fi

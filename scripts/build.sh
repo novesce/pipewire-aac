@@ -49,9 +49,12 @@ as_builder makepkg --nodeps --nobuild --noconfirm --nocolor
 source_file=src/pipewire/spa/plugins/bluez5/a2dp-codec-aac.c
 test -f "$source_file"
 contains_fix() {
-  grep -Eq 'int[[:space:]]+sink_bitrate[[:space:]]*;' "$1" &&
-    grep -Eq 'this->sink_bitrate[[:space:]]*=[[:space:]]*this->cur_bitrate' "$1" &&
-    grep -Eq 'SPA_MIN\(new_bitrate,[[:space:]]*this->sink_bitrate\)' "$1"
+  local source=$1
+  grep -Eq 'int[[:space:]]+sink_bitrate[[:space:]]*;' "$source" &&
+    sed -n '/^static void \*codec_init(/,/^}/p' "$source" |
+      grep -E 'this->sink_bitrate[[:space:]]*=[[:space:]]*this->cur_bitrate[[:space:]]*;' >/dev/null &&
+    sed -n '/^static int codec_change_bitrate(/,/^}/p' "$source" |
+      grep -E 'new_bitrate[[:space:]]*=[[:space:]]*SPA_MIN\(new_bitrate,[[:space:]]*this->sink_bitrate\)' >/dev/null
 }
 if contains_fix "$source_file"; then
   printf '%s\n' "$version" > /out/upstream.txt
