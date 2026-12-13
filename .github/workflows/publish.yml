@@ -1,0 +1,84 @@
+name: Build signed pacman repository
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '23 8 * * *'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: pacman-release
+  cancel-in-progress: false
+
+env:
+  IMAGE: cachyos/docker-makepkg@sha256:3d4cb9ece1e83066c60857670e993188d2a85ccd8c0b8fef9af1910972e79f64
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Check Arch package version
+        id: version
+        run: |
+          if [[ $GITHUB_EVENT_NAME == schedule ]] &&
+             gh release view --json assets --jq '.assets[].name' | grep -Fxq upstream.txt; then
+            exit 0
+          fi
+          version=$(curl -fsS https://archlinux.org/packages/extra/x86_64/pipewire-audio/json/ |
+            jq -er '"\(.epoch):\(.pkgver)-\(.pkgrel)"')
+          [[ $version =~ ^[0-9]+:[0-9]+\.[0-9]+\.[0-9]+-[0-9]+(\.[0-9]+)?$ ]]
+          tag="pipewire-${version/:/_}"
+          if [[ $(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null || true) == false ]]; then
+            exit 0
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "package=$version" >> "$GITHUB_OUTPUT"
+      - name: Compile in the CachyOS Docker image
+        if: steps.version.outputs.tag != ''
+        env:
+          EXPECTED: ${{ steps.version.outputs.package }}
+        run: |
+          mkdir "$RUNNER_TEMP/pacman-repo"
+          docker run --rm --user 0 --entrypoint /bin/bash \
+            -v "$PWD:/workspace:ro" -v "$RUNNER_TEMP/pacman-repo:/out" \
+            "$IMAGE" /workspace/scripts/build.sh
+          test "$(cat "$RUNNER_TEMP/pacman-repo/version.txt")" = "$EXPECTED"
+      - name: Sign packages and pacman indexes
+        if: steps.version.outputs.tag != ''
+        env:
+          PACMAN_SIGNING_KEY: ${{ secrets.PACMAN_SIGNING_KEY }}
+        run: |
+          keyring=$(mktemp -d)
+          trap 'gpgconf --homedir "$keyring" --kill gpg-agent; rm -r -- "$keyring"' EXIT
+          printf '%s\n' "$PACMAN_SIGNING_KEY" | gpg --homedir "$keyring" --batch --import
+          gpgconf --homedir "$keyring" --kill gpg-agent
+          docker run --rm --user "$(id -u):$(id -g)" --network none --entrypoint /bin/bash \
+            -v "$PWD:/workspace:ro" -v "$RUNNER_TEMP/pacman-repo:/out" -v "$keyring:/signing" \
+            "$IMAGE" /workspace/scripts/sign.sh
+      - name: Publish the signed repository
+        if: steps.version.outputs.tag != ''
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.package }}
+        run: |
+          cd "$RUNNER_TEMP/pacman-repo"
+          if [[ -f upstream.txt ]]; then
+            notes="Arch PipeWire $VERSION includes the AAC bitrate fix. This release ships the AirPods Max 2 rule."
+          else
+            notes="PipeWire $VERSION AAC backport, compiled for Zen 4 in CachyOS Docker. Includes the AirPods Max 2 WirePlumber rule."
+          fi
+          if ! gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --draft \
+              --target "$GITHUB_SHA" --title "PipeWire $VERSION" --notes "$notes"
+          fi
+          shopt -s nullglob
+          gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber \
+            *.pkg.tar.zst *.pkg.tar.zst.sig pipewire-aac.{db,db.sig,files,files.sig} upstream.txt*
+          gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --draft=false --latest

@@ -1,0 +1,108 @@
+#!/usr/bin/bash
+# SPDX-License-Identifier: 0BSD
+set -euo pipefail
+export LC_ALL=C
+
+# Run inside the generic CachyOS Docker build image. Explicit flags let the
+# hosted runner build for Zen 4 regardless of its own CPU model.
+pacman -Syu --noconfirm --needed base-devel git
+version=$(pacman -Si extra/pipewire-audio | awk '$1 == "Version" { print $3; exit }')
+[[ $version =~ ^[0-9]+:[0-9]+\.[0-9]+\.[0-9]+-[0-9]+(\.[0-9]+)?$ ]]
+printf '%s\n' "$version" > /out/version.txt
+
+mkdir -p /build/pipewire /build/config /build/pkg
+if ! id notroot >/dev/null 2>&1; then useradd -m notroot; fi
+install -Dm440 /dev/stdin /etc/sudoers.d/pipewire-aac <<'SUDOERS'
+notroot ALL=(root) NOPASSWD: /usr/bin/pacman
+SUDOERS
+
+tag=${version/:/-}
+git init -q /tmp/pipewire-packaging
+git -C /tmp/pipewire-packaging fetch --quiet --depth=1 --no-tags \
+  https://gitlab.archlinux.org/archlinux/packaging/packages/pipewire.git \
+  "refs/tags/$tag:refs/tags/$tag"
+GNUPGHOME=/etc/pacman.d/gnupg git -C /tmp/pipewire-packaging \
+  -c gpg.minTrustLevel=fully verify-tag "$tag"
+git -C /tmp/pipewire-packaging archive "$tag" | bsdtar -xf - -C /build/pipewire
+cp /workspace/airpods-max-2-aac/* /build/config/
+chown -R notroot:notroot /build
+
+as_builder() {
+  runuser -u notroot -- env PKGDEST=/build/pkg PACKAGER="novesce PipeWire AAC repository" "$@"
+}
+
+cd /build/config
+# This package only contains configuration, so it uses the portable any arch.
+as_builder makepkg --noconfirm --nocolor
+install -m644 /build/pkg/airpods-max-2-aac-*-any.pkg.tar.zst /out/
+
+cd /build/pipewire
+as_builder makepkg --nodeps --nobuild --noconfirm --nocolor
+source_file=src/pipewire/spa/plugins/bluez5/a2dp-codec-aac.c
+test -f "$source_file"
+contains_fix() {
+  grep -Eq 'int[[:space:]]+sink_bitrate[[:space:]]*;' "$1" &&
+    grep -Eq 'this->sink_bitrate[[:space:]]*=[[:space:]]*this->cur_bitrate' "$1" &&
+    grep -Eq 'SPA_MIN\(new_bitrate,[[:space:]]*this->sink_bitrate\)' "$1"
+}
+if contains_fix "$source_file"; then
+  printf '%s\n' "$version" > /out/upstream.txt
+  exit 0
+fi
+
+install -m644 /workspace/aac-negotiated-ceiling.patch .
+as_builder git -C src/pipewire apply --check /build/pipewire/aac-negotiated-ceiling.patch
+# Extend the signed recipe, keeping the package and exact dependency versions
+# identical to the distribution splits.
+cat >> PKGBUILD <<'RECIPE'
+
+source+=(aac-negotiated-ceiling.patch)
+b2sums+=('1cb556b34168db466c2ae36d8514414e306153ede0501fe710d5142ce736dbf9b2b21225e791d822079c635894e3e9b1302a2c1dc9976a4f5376a21b0841058b')
+if declare -F prepare >/dev/null; then
+  eval "$(declare -f prepare | sed '1s/^prepare /_prepare_arch_wire /')"
+else
+  _prepare_arch_wire() { :; }
+fi
+prepare() {
+  (_prepare_arch_wire)
+  git -C "$srcdir/pipewire" apply "$srcdir/aac-negotiated-ceiling.patch"
+}
+eval "$(declare -f package_pipewire-audio | sed '1s/^package_pipewire-audio /_package_arch_audio /')"
+package_pipewire-audio() {
+  _package_arch_audio
+  depends+=(airpods-max-2-aac)
+}
+RECIPE
+
+cp /etc/makepkg.conf /build/makepkg-znver4.conf
+cat >> /build/makepkg-znver4.conf <<'FLAGS'
+
+# Flags from CachyOS docker-makepkg-znver4, with the Arch recipe's LTO and
+# dependency handling retained by the base makepkg configuration.
+CARCH="x86_64"
+PACKAGECARCH="x86_64_v4"
+CFLAGS="-march=znver4 -O3 -pipe -fno-plt -fexceptions \
+        -Wp,-D_FORTIFY_SOURCE=3 -Wformat -Werror=format-security \
+        -fstack-clash-protection -fcf-protection -mpclmul"
+CXXFLAGS="$CFLAGS -Wp,-D_GLIBCXX_ASSERTIONS"
+LDFLAGS="-Wl,-O1 -Wl,--sort-common -Wl,--as-needed -Wl,-z,relro -Wl,-z,now \
+         -Wl,-z,pack-relative-relocs"
+LTOFLAGS="-flto=auto"
+OPTIONS=(strip docs !libtool !staticlibs emptydirs zipman purge !debug lto autodeps)
+FLAGS
+as_builder makepkg --config /build/makepkg-znver4.conf --cleanbuild --syncdeps \
+  --nocheck --noconfirm --nocolor
+contains_fix "$source_file"
+
+shopt -s nullglob
+packages=(/build/pkg/pipewire-audio-*.pkg.tar.zst)
+(( ${#packages[@]} == 1 ))
+metadata=$(bsdtar -xOf "${packages[0]}" .PKGINFO)
+grep -Fxq "pkgver = $version" <<< "$metadata"
+grep -Fxq 'arch = x86_64_v4' <<< "$metadata"
+grep -Fxq "depend = pipewire=$version" <<< "$metadata"
+grep -Fxq "depend = libpipewire=$version" <<< "$metadata"
+# Distinguish this archive from the stock package in the pacman cache. GitHub
+# Release filenames cannot reliably preserve the epoch colon.
+filename=${packages[0]##*/}
+install -m644 "${packages[0]}" "/out/novesce-${filename//:/_}"

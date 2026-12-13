@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: 0BSD
+pkgname=airpods-max-2-aac
+pkgver=1
+pkgrel=1
+pkgdesc='WirePlumber AAC constant-bitrate default for AirPods Max 2'
+arch=(any)
+url='https://github.com/novesce/pipewire-aac'
+license=(0BSD)
+optdepends=('wireplumber: applies the Bluetooth rule')
+source=(60-airpods-max-2-aac.conf)
+b2sums=('5651f73bbfef657f1fd2f25cc9e6a45f2f84f65e5da2e553f4988cfa56cb5c12cbd50866f1f0a1e9056cdd0e3cce5def9ab83d4188fac66d8e4b44be593a1c25')
+
+package() {
+  install -Dm644 "$srcdir/60-airpods-max-2-aac.conf" \
+    "$pkgdir/usr/share/wireplumber/wireplumber.conf.d/60-airpods-max-2-aac.conf"
+}
