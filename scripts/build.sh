@@ -3,8 +3,10 @@
 set -euo pipefail
 export LC_ALL=C
 
-# Run inside the generic CachyOS Docker build image. Explicit flags let the
-# hosted runner build for Zen 4 regardless of its own CPU model.
+# Run inside the generic CachyOS Docker image. Explicit flags decouple
+# the package's target architecture from the hosted runner's CPU.
+source /workspace/scripts/targets.sh
+target_settings "${1:?build target required}"
 pacman-key --init
 pacman-key --populate archlinux cachyos
 pacman -Sy --noconfirm --needed archlinux-keyring cachyos-keyring
@@ -35,10 +37,12 @@ as_builder() {
   runuser -u notroot -- env PKGDEST=/build/pkg PACKAGER="novesce PipeWire AAC repository <pipewire-aac@users.noreply.github.com>" "$@"
 }
 
-cd /build/config
-# This package only contains configuration, so it uses the portable any arch.
-as_builder makepkg --noconfirm --nocolor
-install -m644 /build/pkg/airpods-max-2-aac-*-any.pkg.tar.zst /out/
+if [[ $march == znver4 ]]; then
+  # Every repository uses the same architecture-independent configuration.
+  cd /build/config
+  as_builder makepkg --noconfirm --nocolor
+  install -m644 /build/pkg/airpods-max-2-aac-*-any.pkg.tar.zst /out/
+fi
 
 cd /build/pipewire
 as_builder makepkg --nodeps --nobuild --noconfirm --nocolor
@@ -78,35 +82,39 @@ package_pipewire-audio() {
 }
 RECIPE
 
-cp /etc/makepkg.conf /build/makepkg-znver4.conf
-cat >> /build/makepkg-znver4.conf <<'FLAGS'
+cp /etc/makepkg.conf /build/makepkg-target.conf
+{
+  printf 'TARGET_MARCH=%q\nPACKAGECARCH=%q\n' "$march" "$package_arch"
+  cat <<'FLAGS'
 
-# Flags from CachyOS docker-makepkg-znver4, with the Arch recipe's LTO and
-# dependency handling retained by the base makepkg configuration.
+# CachyOS-style optimization with the Arch recipe's dependency handling.
 CARCH="x86_64"
-PACKAGECARCH="x86_64_v4"
-CFLAGS="-march=znver4 -O3 -pipe -fno-plt -fexceptions \
+CFLAGS="-march=$TARGET_MARCH -O3 -pipe -fno-plt -fexceptions \
         -Wp,-D_FORTIFY_SOURCE=3 -Wformat -Werror=format-security \
-        -fstack-clash-protection -fcf-protection -mpclmul"
+        -fstack-clash-protection -fcf-protection"
+if [[ $TARGET_MARCH == znver4 ]]; then CFLAGS+=" -mpclmul"; fi
 CXXFLAGS="$CFLAGS -Wp,-D_GLIBCXX_ASSERTIONS"
 LDFLAGS="-Wl,-O1 -Wl,--sort-common -Wl,--as-needed -Wl,-z,relro -Wl,-z,now \
          -Wl,-z,pack-relative-relocs"
 LTOFLAGS="-flto=auto"
 OPTIONS=(strip docs !libtool !staticlibs emptydirs zipman purge !debug lto autodeps)
 FLAGS
-as_builder makepkg --config /build/makepkg-znver4.conf --cleanbuild --syncdeps \
+} >> /build/makepkg-target.conf
+as_builder makepkg --config /build/makepkg-target.conf --cleanbuild --syncdeps \
   --nocheck --noconfirm --nocolor
 contains_fix "$source_file"
+grep -Fq -- "-march=$march " src/build/compile_commands.json
+printf 'Verified compiler target: %s\n' "$march"
 
 shopt -s nullglob
 packages=(/build/pkg/pipewire-audio-*.pkg.tar.zst)
 (( ${#packages[@]} == 1 ))
 metadata=$(bsdtar -xOf "${packages[0]}" .PKGINFO)
 grep -Fxq "pkgver = $version" <<< "$metadata"
-grep -Fxq 'arch = x86_64_v4' <<< "$metadata"
+grep -Fxq "arch = $package_arch" <<< "$metadata"
 grep -Fxq "depend = pipewire=$version" <<< "$metadata"
 grep -Fxq "depend = libpipewire=$version" <<< "$metadata"
 # Distinguish this archive from the stock package in the pacman cache. GitHub
 # Release filenames cannot reliably preserve the epoch colon.
 filename=${packages[0]##*/}
-install -m644 "${packages[0]}" "/out/novesce-${filename//:/_}"
+install -m644 "${packages[0]}" "/out/$archive_prefix${filename//:/_}"

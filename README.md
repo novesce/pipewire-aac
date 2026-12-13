@@ -1,12 +1,22 @@
 # PipeWire AAC for CachyOS
 
-A signed pacman repository for AMD Zen 4–compatible CachyOS systems. It contains PipeWire's AAC bitrate-ceiling backport and a WirePlumber rule that turns on AAC constant bitrate for AirPods Max 2. The rule uses Apple's Bluetooth model ID and also works if the headphones have been renamed.
+Signed pacman repositories for Arch and CachyOS x86-64 systems. It contains PipeWire's AAC bitrate-ceiling backport and a WirePlumber rule that turns on AAC constant bitrate for AirPods Max 2. The rule uses Apple's Bluetooth model ID and also works if the headphones have been renamed.
 
-The `pipewire-audio` split is compiled in the official CachyOS Docker build image with `-march=znver4`, `-O3` and LTO. The package is marked `x86_64_v4`. The separate `airpods-max-2-aac` package contains the rule and is installed as a dependency. The other PipeWire splits come from your existing distribution repositories. [CachyOS Docker builder](https://github.com/CachyOS/docker-makepkg) · [Upstream AAC patch](https://github.com/PipeWire/pipewire/commit/9b7c9ef01a8adefa8bbc3929303492adb80390fb)
+Each `pipewire-audio` build uses the official CachyOS Docker image, `-O3`, LTO, and the compiler target in the table below. The separate `airpods-max-2-aac` package contains the rule and is installed as a dependency. The other PipeWire splits come from your existing distribution repositories. [CachyOS Docker builder](https://github.com/CachyOS/docker-makepkg) · [Upstream AAC patch](https://github.com/PipeWire/pipewire/commit/9b7c9ef01a8adefa8bbc3929303492adb80390fb)
 
 ## Install
 
-Install on a CachyOS system with a Zen 4–compatible CPU and `x86_64_v4` listed by `pacman-conf Architecture`. WirePlumber applies the included rule.
+Choose a repository whose CPU target your machine supports and whose package architecture is listed by `pacman-conf Architecture`. WirePlumber applies the included rule.
+
+| Repository | Compiler target | Package architecture |
+| --- | --- | --- |
+| `pipewire-aac-generic` | `x86-64` | `x86_64` |
+| `pipewire-aac-v2` | `x86-64-v2` | `x86_64_v2` |
+| `pipewire-aac-v3` | `x86-64-v3` | `x86_64_v3` |
+| `pipewire-aac-v4` | `x86-64-v4` | `x86_64_v4` |
+| `pipewire-aac` | `znver4` (AMD Zen 4 compatible) | `x86_64_v4` |
+
+Check the supported CPU levels with `/usr/lib/ld-linux-x86-64.so.2 --help | grep 'supported'`. The generic build works with standard Arch's default `x86_64` setting.
 
 Download the key and compare its fingerprint with the value shown below. Import and locally sign it to trust packages and repository indexes from this publisher.
 
@@ -17,7 +27,7 @@ sudo pacman-key --add repo-signing-key.asc
 sudo pacman-key --lsign-key 9D8975F0815B1C8C829F8D61BCB3AEABA5670FE0
 ```
 
-Add this block to `/etc/pacman.conf` above the CachyOS and Arch repositories.
+Add one repository block to `/etc/pacman.conf` above the CachyOS and Arch repositories. This example selects the Zen 4 build. To use another build, substitute its repository name in the header and the install command.
 
 ```ini
 [pipewire-aac]
@@ -46,6 +56,6 @@ sudo /usr/bin/pacman -Syu pipewire-aac/pipewire-audio
 
 ## Updates
 
-Use your usual `sudo pacman -Syu`. GitHub Actions checks for new Arch releases, verifies the Arch packaging tag and checks source checksums before building. When a release already includes the upstream fix, the index drops the custom audio split, keeps the WirePlumber rule, and ends scheduled rebuilds. When a new release needs the backport and the patch fails to apply, the job fails and the previous signed repository remains published. PipeWire's exact split dependencies can hold up a system update until a matching build is available.
+Use your usual `sudo pacman -Syu`. GitHub Actions checks for new Arch releases daily, verifies the Arch packaging tag and checks source checksums before building all five variants. The signed indexes are published together after every build succeeds. When a release already includes the upstream fix, the index drops the custom audio split, keeps the WirePlumber rule, and ends scheduled rebuilds. When a new release needs the backport and the patch fails to apply, the job fails and the previous signed repository remains published. PipeWire's exact split dependencies can hold up a system update until a matching build is available.
 
 The workflow publishes only the audio split out of the PipeWire build. The release assets provide the pacman database, file index and detached OpenPGP signatures. The Docker build steps are in [scripts/build.sh](scripts/build.sh).
