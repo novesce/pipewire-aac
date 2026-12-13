@@ -5,7 +5,11 @@ export LC_ALL=C
 
 # Run inside the generic CachyOS Docker build image. Explicit flags let the
 # hosted runner build for Zen 4 regardless of its own CPU model.
-pacman -Syu --noconfirm --needed base-devel git
+pacman-key --init
+pacman-key --populate archlinux cachyos
+pacman -Sy --noconfirm --needed archlinux-keyring cachyos-keyring
+pacman-key --populate archlinux cachyos
+pacman -Su --noconfirm --needed base-devel git
 version=$(pacman -Si extra/pipewire-audio | awk '$1 == "Version" { print $3; exit }')
 [[ $version =~ ^[0-9]+:[0-9]+\.[0-9]+\.[0-9]+-[0-9]+(\.[0-9]+)?$ ]]
 printf '%s\n' "$version" > /out/version.txt
@@ -28,7 +32,7 @@ cp /workspace/airpods-max-2-aac/* /build/config/
 chown -R notroot:notroot /build
 
 as_builder() {
-  runuser -u notroot -- env PKGDEST=/build/pkg PACKAGER="novesce PipeWire AAC repository" "$@"
+  runuser -u notroot -- env PKGDEST=/build/pkg PACKAGER="novesce PipeWire AAC repository <pipewire-aac@users.noreply.github.com>" "$@"
 }
 
 cd /build/config

@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  IMAGE: cachyos/docker-makepkg@sha256:3d4cb9ece1e83066c60857670e993188d2a85ccd8c0b8fef9af1910972e79f64
+  IMAGE: cachyos/cachyos@sha256:1fe0b126dcb8f6f655339bf02cbd904328804c67d0afe341b2da9d989393f780
   GH_TOKEN: ${{ github.token }}
 
 jobs:
